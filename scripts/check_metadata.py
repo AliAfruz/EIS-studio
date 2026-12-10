@@ -75,7 +75,8 @@ def main() -> None:
     require(zenodo["publication_date"] == codemeta["datePublished"] == release_date,
             "Publication dates differ.")
     require(bib["year"] == release_date[:4], "BibTeX publication year differs.")
-    require(bool(re.fullmatch(r"[0-9a-f]{40}", cff["commit"])), "Invalid release commit.")
+    if "commit" in cff:
+        require(bool(re.fullmatch(r"[0-9a-f]{40}", cff["commit"])), "Invalid release commit.")
     require(all(value == cff["keywords"] for value in
                 (zenodo["keywords"], codemeta["keywords"], project["keywords"])),
             "Software keywords differ.")
@@ -122,16 +123,21 @@ def main() -> None:
                     and project["urls"].get(f"{full_name} ORCID") == uri,
                     f"Public ORCID links differ for {full_name}.")
     require(bib["author"] == " and ".join(bib_names), "BibTeX author order differs.")
-    doi = cff["doi"]
-    uri = f"https://doi.org/{doi}"
-    require(doi == bib["doi"] and uri == bib["url"] == codemeta["identifier"]
-            == project["urls"]["Version DOI"], "Version DOI links differ.")
+    release_url = f'{cff["repository-code"]}/releases/tag/v{version}'
+    require(cff["url"] == project["urls"]["Release"] == release_url,
+            "Version release links differ.")
+    doi = cff.get("doi")
+    citation_url = f"https://doi.org/{doi}" if doi else release_url
+    require(doi == bib.get("doi") and citation_url == bib["url"] == codemeta["identifier"],
+            "Version citation identifiers differ.")
+    require(project["urls"].get("Version DOI") == (citation_url if doi else None),
+            "Package DOI differs from the version citation.")
     concept_ids = [item["value"] for item in cff["identifiers"] if item["type"] == "doi"]
     require(len(concept_ids) == 1 and concept_ids[0] != doi, "Concept and version DOI differ incorrectly.")
     concept = concept_ids[0]
     require(project["urls"]["All versions DOI"] == f"https://doi.org/{concept}",
             "Concept DOI link differs.")
-    require(uri in readme and f"https://doi.org/{concept}" in readme
+    require(citation_url in readme and f"https://doi.org/{concept}" in readme
             and f"https://zenodo.org/badge/DOI/{concept}.svg" in readme, "README DOI links differ.")
     require(not zenodo.get("doi"), "Do not pin an existing version DOI in future-release imports.")
     print(f"PASS: citation, archive, package and author metadata agree for version {version}.")

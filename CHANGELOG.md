@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.14.0 — Direct NOVA import and desktop installers
+
+- Added read-only Metrohm Autolab `.nox` import using the Pytro-NOVA 3.9.5 decoder,
+  with drag-and-drop, folder-batch expansion and DC-series import.
+- Added a persistent NOVA dataset panel for multi-spectrum files, with dataset
+  names, point counts and frequency ranges.
+- Added independent checkboxes, check-all/uncheck-all controls and click-to-view
+  switching without decoding the source file again.
+- Added checked-dataset analysis with either per-spectrum auto-fit or the current
+  circuit, with dataset names retained in the batch-results table.
+
+- Added audited conversion from Pytro-NOVA's plotted `-Z''` / `-Phase` fields to
+  Gold Studio's conventional complex-impedance signs.
+- Added Windows x64 setup and Linux amd64 packages with the NOVA decoder bundled.
+
 ## 1.13.2 — Docked circuit monitor
 
 - Moved the live Nyquist/Bode monitor from the schematic surface into a dedicated **Plot** tab in the right rail, leaving the circuit canvas completely unobstructed.

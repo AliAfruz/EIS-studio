@@ -1,5 +1,11 @@
 # Build EIS Gold Studio as a Windows EXE
 
+The public Windows installer is built and tested by the `tests-and-package`
+workflow when dispatched manually in GitHub Actions. It uses `scripts/build_desktop.py`
+to bundle Pytro-NOVA and `packaging/windows.iss` to compile the per-user setup with
+Inno Setup. The manual PyInstaller commands below build the application only and
+do not include the NOVA decoder.
+
 ## One-click method
 
 1. Use a Windows 10 or Windows 11 computer.

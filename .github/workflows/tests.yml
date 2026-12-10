@@ -63,3 +63,68 @@ jobs:
           python -m pip install build twine
           python -m build
           python -m twine check dist/*
+
+  desktop-installers:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-amd64
+            asset: dist/*.deb
+          - runner: windows-2025
+            platform: windows-x64
+            asset: dist/*.exe
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: AliAfruz/Pytro-NOVA
+          ref: 09b5828d55898c42f0bdeab192942db290709e48
+          path: build/pytro-nova
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Linux build and smoke-test libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 xvfb xauth
+      - name: Build application bundle
+        run: |
+          python -m pip install . "pyinstaller>=6.15,<7"
+          python scripts/build_desktop.py build/pytro-nova
+      - name: Build and verify Debian installer
+        if: runner.os == 'Linux'
+        run: |
+          version=$(python -c 'from eis_studio import __version__; print(__version__)')
+          bash packaging/build_deb.sh "$version"
+          package="dist/eis-gold-studio_${version}_amd64.deb"
+          dpkg-deb --info "$package"
+          sudo apt-get install -y "./$package"
+          xvfb-run -a python scripts/smoke_desktop.py /usr/bin/eis-gold-studio
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = python -c 'from eis_studio import __version__; print(__version__)'
+          $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $compilerPath = if ($compiler) { $compiler.Source } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $compilerPath "/DAppVersion=$version" packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = "dist\EIS-Gold-Studio-Setup-v$version-Windows-x64.exe"
+          $installer = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
+          python scripts/smoke_desktop.py "$env:LOCALAPPDATA\Programs\EIS Gold Studio\eis-gold-studio.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eis-gold-studio-${{ matrix.platform }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0

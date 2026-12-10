@@ -2,7 +2,7 @@
   "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
   "@type": "SoftwareSourceCode",
   "name": "EIS Gold Studio",
-  "version": "1.13.2",
+  "version": "1.14.0",
   "description": "An auditable desktop environment for electrochemical impedance spectroscopy import, visualization, equivalent-circuit fitting, model comparison, distributed-process screening, Mott-Schottky analysis, paired analysis, and global fitting of DC-bias series.",
   "author": [
     {
@@ -22,8 +22,8 @@
       "familyName": "Kaffash Jamshid"
     }
   ],
-  "datePublished": "2026-10-05",
-  "identifier": "https://doi.org/10.5281/zenodo.23154102",
+  "datePublished": "2026-12-10",
+  "identifier": "https://github.com/AliAfruz/EIS-studio/releases/tag/v1.14.0",
   "license": "https://spdx.org/licenses/MIT",
   "codeRepository": "https://github.com/AliAfruz/EIS-studio",
   "programmingLanguage": "Python 3",

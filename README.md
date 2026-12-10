@@ -1,6 +1,6 @@
 # EIS Gold Studio
 
-**Version 1.13.2 · Research software · MIT License**
+**Version 1.14.0 · Research software · MIT License**
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23154101.svg)](https://doi.org/10.5281/zenodo.23154101)
 
@@ -15,6 +15,9 @@ Publication and DOI instructions are provided in [`docs/RELEASE_AND_ZENODO.md`](
 A polished desktop GUI for electrochemical impedance spectroscopy (EIS) analysis, equivalent-circuit fitting, automatic model comparison, DRT screening, Mott-Schottky semiconductor analysis, batch processing and calibration.
 
 ## Citation
+
+For v1.14.0, use the [GitHub release](https://github.com/AliAfruz/EIS-studio/releases/tag/v1.14.0)
+and the accompanying citation files. The DOI below is for v1.13.2 only.
 
 Afruz, A., & Kaffash Jamshid, M. (2026). *EIS Gold Studio* (Version 1.13.2) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.23154102
 
@@ -49,7 +52,15 @@ The **version DOI**, [10.5281/zenodo.23154102](https://doi.org/10.5281/zenodo.23
 
 ## Installation
 
-Python 3.10 or newer is recommended.
+Download the installer for your platform from [GitHub Releases](https://github.com/AliAfruz/EIS-studio/releases/latest):
+
+- **Windows 10/11 x64:** run `EIS-Gold-Studio-Setup-v1.14.0-Windows-x64.exe`.
+  The installer is unsigned and installs for the current user.
+- **Linux amd64 (Ubuntu 24.04 or compatible):** run
+  `sudo apt install ./eis-gold-studio_1.14.0_amd64.deb`.
+
+Neither installer requires a separate Python or Pytro-NOVA installation.
+For a source installation, use Python 3.10 or newer:
 
 ```bash
 python -m venv .venv
@@ -68,6 +79,25 @@ For an editable installation with the `eis-gold-studio` command:
 python -m pip install -e .
 eis-gold-studio
 ```
+
+### Direct Metrohm NOVA import
+
+The desktop installers bundle the **Pytro-NOVA 3.9.5** decoder. When running from
+source, install Pytro-NOVA on Linux or set `PYTRO_NOVA_READER` to the path of its
+`backend/nox_reader.py`. To open a Metrohm Autolab `.nox` file, choose **Open EIS data** and
+select a `.nox` file, or drag the file onto the main window. When a NOVA file
+contains more than one EIS measurement, a persistent **NOVA EIS datasets** panel
+appears on the left. Click a row to inspect that spectrum, check only the spectra
+to include, and choose **Analyze checked datasets** to fit that selected set.
+The panel can check or uncheck all spectra and can either auto-fit each checked
+spectrum or apply the currently selected circuit. Results retain the NOVA dataset
+name. Folder batch analysis also expands every explicitly decoded EIS dataset.
+
+The import is read-only. Pytro-NOVA decodes the binary file, Gold Studio converts
+the stored `-Z''` and `-Phase` plot ordinates to the conventional complex `Z''`
+and phase signs, and the diagnostics log records the decoder, selected dataset,
+column mapping and sign conversions. CV, GCD and other non-EIS datasets are not
+silently treated as impedance spectra.
 
 ## Appearance
 

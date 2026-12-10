@@ -43,6 +43,10 @@ git push origin main
 
 Protect the `main` branch and require the test workflow if appropriate.
 
+Dispatch `tests-and-package` against the release commit on `main`. Download the
+Windows and Linux installer artifacts from that run once all jobs pass, then
+attach both files to a draft GitHub release. The workflow does not publish on its own.
+
 ## 4. Connect Zenodo
 
 1. Sign in to Zenodo and connect the intended GitHub account.
@@ -64,7 +68,7 @@ After Zenodo assigns the DOI:
 
 Use a version-specific DOI when citing an exact software release. Use the concept DOI when the citation should resolve to the latest archived version.
 
-The existing citation files use the v1.13.2 version DOI, while the README badge uses the concept DOI. Before a future release, update the version/date metadata and release commit, and update the citation and package URLs to refer to the intended release. Replace the old version DOI when the new archive has its own DOI. Keep the concept DOI as the stable project identifier. `.zenodo.json` deliberately has no `doi` field, so a future release can receive a fresh version DOI.
+The README badge uses the concept DOI. Before a future release, update the version/date metadata and the GitHub release URLs. Use the GitHub release URL as the version citation identifier until the new archive has its own DOI; do not carry forward an earlier version's DOI. Keep the concept DOI as the stable project identifier. `.zenodo.json` deliberately has no `doi` field, so a future release can receive a fresh version DOI.
 
 ## 6. Update the existing Zenodo record's metadata
 

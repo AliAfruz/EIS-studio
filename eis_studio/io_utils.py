@@ -9,6 +9,11 @@ import shlex
 import numpy as np
 import pandas as pd
 
+from .nova_import import (
+    NovaDatasetSelectionRequired,
+    read_nova_eis_datasets,
+)
+
 # Column aliases used by common potentiostat exports. Unicode prime/minus symbols
 # are normalized before matching, so Z′, Z″ and −Z″ are also recognized.
 FREQ_ALIASES = (
@@ -504,6 +509,7 @@ def read_eis(
     path: str | Path,
     delimiter: str | None = "auto",
     decimal: str | None = "auto",
+    nova_dataset: str | int | None = None,
 ) -> pd.DataFrame:
     """Read and standardize an EIS file.
 
@@ -512,9 +518,37 @@ def read_eis(
     is multiplied by -1 during import. Optional magnitude, phase, time and
     potential, source-index columns are retained when available. ASCII text files support
     automatic or manual Space, Tab, Comma, Semicolon, and Colon delimiters, plus
-    automatic/manual dot or comma decimal separators.
+    automatic/manual dot or comma decimal separators. Metrohm Autolab ``.nox``
+    files are decoded by the installed Pytro-NOVA backend. A multi-spectrum NOVA
+    file requires an explicit dataset name/index unless opened through the GUI.
     """
     path = Path(path)
+    if path.suffix.lower() == ".nox":
+        datasets = read_nova_eis_datasets(path)
+        if nova_dataset is None:
+            if len(datasets) == 1:
+                return datasets[0]
+            raise NovaDatasetSelectionRequired(path, datasets)
+        if isinstance(nova_dataset, int):
+            try:
+                return datasets[nova_dataset]
+            except IndexError as exc:
+                raise ValueError(
+                    f"NOVA EIS dataset index {nova_dataset} is out of range for {path.name}."
+                ) from exc
+        selected = [
+            frame for frame in datasets
+            if str(frame.attrs.get("nova_dataset", "")) == str(nova_dataset)
+        ]
+        if len(selected) != 1:
+            available = ", ".join(
+                str(frame.attrs.get("nova_dataset", "EIS")) for frame in datasets
+            )
+            raise ValueError(
+                f"NOVA dataset {nova_dataset!r} was not found in {path.name}. "
+                f"Available EIS datasets: {available}."
+            )
+        return selected[0]
     raw, import_format = _read_table(path, delimiter=delimiter, decimal=decimal)
     if raw.empty:
         raise ValueError("The selected file is empty.")
@@ -653,6 +687,18 @@ def read_eis(
         "import_format": import_format,
     })
     return out
+
+
+def read_eis_datasets(
+    path: str | Path,
+    delimiter: str | None = "auto",
+    decimal: str | None = "auto",
+) -> list[pd.DataFrame]:
+    """Return every EIS dataset from a file (one for ordinary table formats)."""
+    path = Path(path)
+    if path.suffix.lower() == ".nox":
+        return read_nova_eis_datasets(path)
+    return [read_eis(path, delimiter=delimiter, decimal=decimal)]
 
 
 def import_audit_text(data: pd.DataFrame) -> list[str]:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eis-gold-studio"
-version = "1.13.2"
+version = "1.14.0"
 description = "Auditable electrochemical impedance spectroscopy analysis and equivalent-circuit fitting"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -50,7 +50,7 @@ Homepage = "https://github.com/AliAfruz/EIS-studio"
 Repository = "https://github.com/AliAfruz/EIS-studio.git"
 Issues = "https://github.com/AliAfruz/EIS-studio/issues"
 Documentation = "https://github.com/AliAfruz/EIS-studio/tree/main/docs"
-"Version DOI" = "https://doi.org/10.5281/zenodo.23154102"
+Release = "https://github.com/AliAfruz/EIS-studio/releases/tag/v1.14.0"
 "All versions DOI" = "https://doi.org/10.5281/zenodo.23154101"
 "Ali Afruz ORCID" = "https://orcid.org/0000-0002-2969-8428"
 

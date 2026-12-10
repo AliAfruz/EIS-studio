@@ -11,13 +11,14 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from PySide6.QtCore import Qt, QThread, Signal, QSettings, QUrl
+from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFileDialog, QMessageBox, QVBoxLayout, QHBoxLayout,
     QGridLayout, QGroupBox, QPushButton, QLabel, QComboBox, QCheckBox, QLineEdit, QTabWidget,
     QHeaderView, QSplitter, QScrollArea, QPlainTextEdit, QProgressBar, QListWidget,
-    QAbstractItemView, QDialog, QDialogButtonBox, QInputDialog, QTableWidgetItem
+    QAbstractItemView, QDialog, QDialogButtonBox, QInputDialog, QListWidgetItem,
+    QTableWidgetItem
 )
 
 from .theme import get_stylesheet, get_palette
@@ -32,7 +33,13 @@ from .fitting import (
     effective_capacitance_from_fit,
 )
 from .diagnostics import consistency_checks, drt_tikhonov, diffusion_signature
-from .io_utils import read_eis, save_fit_workbook, extract_concentration, import_audit_text
+from .io_utils import (
+    read_eis_datasets,
+    save_fit_workbook,
+    extract_concentration,
+    import_audit_text,
+)
+from .nova_import import nova_dataset_label
 from .circuit_builder import CircuitBuilderDialog
 from .paired_batch import PairedAnalysisBundle, analyze_st_folder
 from .mott_schottky import (
@@ -76,43 +83,71 @@ class BatchWorker(QThread):
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, files, model_key, auto, settings, parent=None):
+    def __init__(
+        self, files, model_key, auto, settings, parent=None,
+        dataset_entries=None,
+    ):
         super().__init__(parent)
-        self.files = files; self.model_key = model_key; self.auto = auto; self.settings = settings
+        self.files = list(files)
+        self.model_key = model_key
+        self.auto = auto
+        self.settings = settings
+        self.dataset_entries = (
+            list(dataset_entries) if dataset_entries is not None else None
+        )
+
+    def _analyze_dataset(self, file, data):
+        f = data["frequency_Hz"].to_numpy()
+        z = data["Zreal_ohm"].to_numpy() + 1j * data["Zimag_ohm"].to_numpy()
+        result = (
+            auto_fit(f, z, settings=self.settings)[0]
+            if self.auto else fit_model(f, z, self.model_key, self.settings)
+        )
+        row = {
+            "file": str(file),
+            "dataset": str(data.attrs.get("nova_dataset", "EIS 1")),
+            **result.summary_row(),
+        }
+        value, unit = extract_concentration(Path(file).stem)
+        row["concentration"] = value
+        row["concentration_unit"] = unit
+        embedded = (
+            data["potential_V"].dropna().to_numpy(float)
+            if "potential_V" in data.columns else np.array([], dtype=float)
+        )
+        if embedded.size and float(np.ptp(embedded)) <= 0.005:
+            row["DC_potential_V"] = float(np.median(embedded))
+            row["DC_potential_source"] = "embedded EIS column"
+        else:
+            potential = potential_from_filename(file)
+            row["DC_potential_V"] = potential if potential is not None else np.nan
+            row["DC_potential_source"] = (
+                "filename" if potential is not None
+                else (
+                    "multiple embedded steps — use Mott-Schottky workflow"
+                    if embedded.size else "missing — enter in Batch results"
+                )
+            )
+        row.update(effective_capacitance_from_fit(result))
+        return row
 
     def run(self):
         rows = []
         try:
-            for i, file in enumerate(self.files, 1):
-                self.progress.emit(int((i-1) / max(len(self.files), 1) * 100), Path(file).name)
-                data = read_eis(file)
-                f = data["frequency_Hz"].to_numpy()
-                z = data["Zreal_ohm"].to_numpy() + 1j * data["Zimag_ohm"].to_numpy()
-                result = auto_fit(f, z, settings=self.settings)[0] if self.auto else fit_model(f, z, self.model_key, self.settings)
-                row = {"file": str(file), **result.summary_row()}
-                value, unit = extract_concentration(Path(file).stem)
-                row["concentration"] = value; row["concentration_unit"] = unit
-                embedded = (
-                    data["potential_V"].dropna().to_numpy(float)
-                    if "potential_V" in data.columns else np.array([], dtype=float)
-                )
-                if embedded.size and float(np.ptp(embedded)) <= 0.005:
-                    row["DC_potential_V"] = float(np.median(embedded))
-                    row["DC_potential_source"] = "embedded EIS column"
-                else:
-                    potential = potential_from_filename(file)
-                    row["DC_potential_V"] = (
-                        potential if potential is not None else np.nan
+            if self.dataset_entries is not None:
+                total = max(len(self.dataset_entries), 1)
+                for index, (file, data) in enumerate(self.dataset_entries, 1):
+                    name = str(data.attrs.get("nova_dataset", Path(file).name))
+                    self.progress.emit(int((index - 1) / total * 100), name)
+                    rows.append(self._analyze_dataset(file, data))
+            else:
+                total = max(len(self.files), 1)
+                for index, file in enumerate(self.files, 1):
+                    self.progress.emit(
+                        int((index - 1) / total * 100), Path(file).name
                     )
-                    row["DC_potential_source"] = (
-                        "filename" if potential is not None
-                        else (
-                            "multiple embedded steps — use Mott-Schottky workflow"
-                            if embedded.size else "missing — enter in Batch results"
-                        )
-                    )
-                row.update(effective_capacitance_from_fit(result))
-                rows.append(row)
+                    for data in read_eis_datasets(file):
+                        rows.append(self._analyze_dataset(file, data))
             self.progress.emit(100, "Complete")
             self.completed.emit(pd.DataFrame(rows))
         except Exception:
@@ -205,6 +240,8 @@ class MainWindow(QMainWindow):
         self.ms_source_files: list[Path] = []
         self._last_ms_dc_potential_V = 0.0
         self._updating_ms_file_table = False
+        self.nova_datasets: list[pd.DataFrame] = []
+        self._updating_nova_dataset_list = False
         self.worker = None
         self.paired_worker = None
         self.autofit_worker = None
@@ -359,6 +396,41 @@ class MainWindow(QMainWindow):
         self.diagnostics_workflow_page, diagnostics_layout = workflow_page("Diagnostics")
         self.batch_workflow_page, batch_layout = workflow_page("Batch")
         self.ms_workflow_page, ms_layout = workflow_page("Mott-Schottky")
+
+        self.nova_dataset_group = QGroupBox("NOVA EIS datasets")
+        nova_layout = QVBoxLayout(self.nova_dataset_group)
+        nova_layout.setContentsMargins(7, 7, 7, 7)
+        nova_layout.setSpacing(5)
+        self.nova_dataset_list = QListWidget()
+        self.nova_dataset_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.nova_dataset_list.setMinimumHeight(120)
+        self.nova_dataset_list.setMaximumHeight(240)
+        self.nova_dataset_list.setToolTip(
+            "Click a dataset to inspect it. Check only the spectra to include in checked-dataset analysis."
+        )
+        self.nova_dataset_status = QLabel("No NOVA datasets loaded")
+        self.nova_dataset_status.setObjectName("helpText")
+        self.nova_dataset_status.setWordWrap(True)
+        nova_check_buttons = QHBoxLayout()
+        self.nova_check_all_btn = QPushButton("Check all")
+        self.nova_check_none_btn = QPushButton("Uncheck all")
+        self.nova_check_all_btn.setObjectName("quietButton")
+        self.nova_check_none_btn.setObjectName("quietButton")
+        nova_check_buttons.addWidget(self.nova_check_all_btn)
+        nova_check_buttons.addWidget(self.nova_check_none_btn)
+        self.nova_auto_fit = QCheckBox("Auto-fit each checked spectrum")
+        self.nova_auto_fit.setChecked(True)
+        self.nova_analyze_btn = QPushButton("Analyze checked datasets")
+        self.nova_analyze_btn.setObjectName("primaryButton")
+        self.nova_analysis_progress = QProgressBar()
+        self.nova_analysis_progress.setValue(0)
+        nova_layout.addWidget(self.nova_dataset_list)
+        nova_layout.addWidget(self.nova_dataset_status)
+        nova_layout.addLayout(nova_check_buttons)
+        nova_layout.addWidget(self.nova_auto_fit)
+        nova_layout.addWidget(self.nova_analyze_btn)
+        nova_layout.addWidget(self.nova_analysis_progress)
+        self.nova_dataset_group.setVisible(False)
 
         data_group = QGroupBox("Import EIS data")
         dg = QGridLayout(data_group)
@@ -645,7 +717,14 @@ class MainWindow(QMainWindow):
         ms_layout.addWidget(ms_fit_group)
         ms_layout.addWidget(ms_caution)
         ms_layout.addStretch(1)
-        split.addWidget(self.workflow_tabs)
+        left_workspace = QWidget()
+        left_workspace.setObjectName("leftWorkspace")
+        left_layout = QVBoxLayout(left_workspace)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(7)
+        left_layout.addWidget(self.nova_dataset_group)
+        left_layout.addWidget(self.workflow_tabs, 1)
+        split.addWidget(left_workspace)
 
         right = QWidget(); right.setObjectName("resultsPane"); rl = QVBoxLayout(right); rl.setContentsMargins(4,0,0,0)
         self.tabs = QTabWidget(); self.tabs.setObjectName("resultTabs"); rl.addWidget(self.tabs)
@@ -654,7 +733,7 @@ class MainWindow(QMainWindow):
         plot_page_layout = QVBoxLayout(plot_page)
         plot_page_layout.setContentsMargins(4, 4, 4, 4)
         self.empty_state = QLabel(
-            "<b>Start with an EIS spectrum</b><br>Open or drop a CSV, TXT, Excel, or DTA file to view "
+            "<b>Start with an EIS spectrum</b><br>Open or drop a NOVA .nox, CSV, TXT, Excel, or DTA file to view "
             "Nyquist and Bode plots."
         )
         self.empty_state.setObjectName("emptyState")
@@ -752,6 +831,7 @@ class MainWindow(QMainWindow):
         self._glass_cards = [
             self.hero_panel, data_group, fit_group, circuit_group, manual_group,
             drt_group, batch_group, paired_group, ms_source_group, ms_fit_group,
+            self.nova_dataset_group,
         ]
         for card in self._glass_cards:
             apply_glass_shadow(card, self.theme_name == "dark")
@@ -761,6 +841,19 @@ class MainWindow(QMainWindow):
 
     def _connect(self):
         self.open_btn.clicked.connect(self.open_file)
+        self.nova_dataset_list.currentRowChanged.connect(
+            self._nova_dataset_row_changed
+        )
+        self.nova_dataset_list.itemChanged.connect(
+            self._nova_dataset_check_changed
+        )
+        self.nova_check_all_btn.clicked.connect(
+            lambda: self._set_all_nova_checks(Qt.Checked)
+        )
+        self.nova_check_none_btn.clicked.connect(
+            lambda: self._set_all_nova_checks(Qt.Unchecked)
+        )
+        self.nova_analyze_btn.clicked.connect(self.analyze_checked_nova_datasets)
         self.fit_btn.clicked.connect(self.run_fit); self.auto_btn.clicked.connect(self.run_auto_fit)
         self.model_combo.currentIndexChanged.connect(self._update_circuit_info)
         self.builder_btn.clicked.connect(self.open_circuit_builder)
@@ -824,7 +917,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _is_supported_eis_path(path: Path) -> bool:
         return path.is_file() and path.suffix.lower() in {
-            ".csv", ".txt", ".tsv", ".dat", ".asc", ".dta", ".xlsx", ".xls",
+            ".nox", ".csv", ".txt", ".tsv", ".dat", ".asc", ".dta", ".xlsx", ".xls",
         }
 
     def dragEnterEvent(self, event):
@@ -853,6 +946,7 @@ class MainWindow(QMainWindow):
         has_ms = self.ms_data is not None
         has_ms_result = self.ms_result_df is not None
         has_preview = self.manual_preview_z is not None
+        checked_nova = len(self._checked_nova_datasets())
 
         for widget in (
             self.fit_btn, self.auto_btn, self.drt_btn, self.check_btn,
@@ -863,6 +957,9 @@ class MainWindow(QMainWindow):
         self.clear_preview_btn.setEnabled(has_preview and not busy)
         self.batch_run.setEnabled(not busy)
         self.paired_run.setEnabled(not busy)
+        self.nova_check_all_btn.setEnabled(bool(self.nova_datasets) and not busy)
+        self.nova_check_none_btn.setEnabled(bool(self.nova_datasets) and not busy)
+        self.nova_analyze_btn.setEnabled(checked_nova > 0 and not busy)
         self.batch_export.setEnabled(has_batch and not busy)
         self.batch_mott_btn.setEnabled(has_batch and not busy)
         self.ms_use_loaded_btn.setEnabled(has_data and not busy)
@@ -1214,7 +1311,7 @@ class MainWindow(QMainWindow):
             self,
             "Open EIS data",
             "",
-            "EIS data (*.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;ASCII text (*.txt *.tsv *.csv *.dat *.asc *.dta);;Excel (*.xlsx *.xls);;All files (*)",
+            "EIS data (*.nox *.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;Metrohm NOVA (*.nox);;ASCII text (*.txt *.tsv *.csv *.dat *.asc *.dta);;Excel (*.xlsx *.xls);;All files (*)",
         )
         if not file:
             return
@@ -1223,12 +1320,100 @@ class MainWindow(QMainWindow):
     def _load_data_file(self, file: str | Path):
         file = Path(file)
         try:
-            self.data = read_eis(
+            datasets = read_eis_datasets(
                 file,
                 delimiter=self.delimiter_combo.currentData(),
                 decimal=self.decimal_combo.currentData(),
             )
-            self.current_file = file; self.file_label.setText(str(self.current_file))
+            if file.suffix.lower() == ".nox":
+                self._set_nova_dataset_collection(datasets, file)
+            else:
+                self._clear_nova_dataset_collection()
+            self._apply_loaded_dataset(datasets[0], file)
+        except Exception as e: self._error(str(e))
+
+    def _set_nova_dataset_collection(self, datasets, file: Path):
+        self.nova_datasets = list(datasets)
+        self.current_file = Path(file)
+        self._updating_nova_dataset_list = True
+        self.nova_dataset_list.blockSignals(True)
+        self.nova_dataset_list.clear()
+        for index, frame in enumerate(self.nova_datasets):
+            item = QListWidgetItem(nova_dataset_label(frame))
+            item.setData(Qt.UserRole, index)
+            item.setFlags(
+                item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable | Qt.ItemIsEnabled
+            )
+            # Start conservatively: inspect the first spectrum and let the user
+            # explicitly include additional spectra in multi-dataset analysis.
+            item.setCheckState(Qt.Checked if index == 0 else Qt.Unchecked)
+            self.nova_dataset_list.addItem(item)
+        if self.nova_datasets:
+            self.nova_dataset_list.setCurrentRow(0)
+        self.nova_dataset_list.blockSignals(False)
+        self._updating_nova_dataset_list = False
+        self.nova_dataset_group.setVisible(len(self.nova_datasets) > 1)
+        self._update_nova_dataset_status()
+
+    def _clear_nova_dataset_collection(self):
+        self._updating_nova_dataset_list = True
+        self.nova_dataset_list.blockSignals(True)
+        self.nova_dataset_list.clear()
+        self.nova_dataset_list.blockSignals(False)
+        self.nova_datasets = []
+        self._updating_nova_dataset_list = False
+        self.nova_dataset_group.setVisible(False)
+        self.nova_analysis_progress.setValue(0)
+        self._update_nova_dataset_status()
+
+    def _checked_nova_datasets(self):
+        checked = []
+        for row, frame in enumerate(self.nova_datasets):
+            item = self.nova_dataset_list.item(row)
+            if item is not None and item.checkState() == Qt.Checked:
+                checked.append(frame)
+        return checked
+
+    def _update_nova_dataset_status(self):
+        total = len(self.nova_datasets)
+        checked = len(self._checked_nova_datasets())
+        if total:
+            self.nova_dataset_status.setText(
+                f"{checked} of {total} checked for analysis. Click a row to inspect it."
+            )
+        else:
+            self.nova_dataset_status.setText("No NOVA datasets loaded")
+        self._update_action_states()
+
+    def _nova_dataset_check_changed(self, _item):
+        if self._updating_nova_dataset_list:
+            return
+        self._update_nova_dataset_status()
+
+    def _set_all_nova_checks(self, state):
+        self._updating_nova_dataset_list = True
+        self.nova_dataset_list.blockSignals(True)
+        for row in range(self.nova_dataset_list.count()):
+            self.nova_dataset_list.item(row).setCheckState(state)
+        self.nova_dataset_list.blockSignals(False)
+        self._updating_nova_dataset_list = False
+        self._update_nova_dataset_status()
+
+    def _nova_dataset_row_changed(self, row: int):
+        if self._updating_nova_dataset_list:
+            return
+        if not (0 <= row < len(self.nova_datasets)) or self.current_file is None:
+            return
+        self._apply_loaded_dataset(self.nova_datasets[row], self.current_file)
+
+    def _apply_loaded_dataset(self, data: pd.DataFrame, file: Path):
+        try:
+            self.data = data
+            self.current_file = Path(file)
+            nova_name = self.data.attrs.get("nova_dataset")
+            self.file_label.setText(
+                f"{self.current_file}  [{nova_name}]" if nova_name else str(self.current_file)
+            )
             # The importer already resolves explicit -Z″ headers. Reset the manual
             # override so a newly opened file is not accidentally inverted twice.
             self.sign_flip.blockSignals(True); self.sign_flip.setChecked(False); self.sign_flip.blockSignals(False)
@@ -1236,15 +1421,61 @@ class MainWindow(QMainWindow):
             self.drt_df = None; self.drt_reconstruction_df = None
             self.calibration_df = None; self.calibration_stats = None
             self._populate_data(); self.estimate_manual_values(silent=True); self._plot_data()
-            self.log.appendPlainText(f"Loaded {len(self.data)} points from {file}")
+            dataset_note = f" ({nova_name})" if nova_name else ""
+            self.log.appendPlainText(f"Loaded {len(self.data)} points{dataset_note} from {file}")
             for line in import_audit_text(self.data):
                 self.log.appendPlainText("  " + line)
             self.empty_state.setVisible(False)
             self.workflow_tabs.setCurrentWidget(self.fit_workflow_page)
             self.tabs.setCurrentIndex(0)
             self._update_action_states()
-            self.statusBar().showMessage(f"Loaded {self.current_file.name}")
+            self.statusBar().showMessage(
+                f"Loaded {self.current_file.name}{dataset_note}"
+            )
         except Exception as e: self._error(str(e))
+
+    def analyze_checked_nova_datasets(self):
+        datasets = self._checked_nova_datasets()
+        if not datasets or self.current_file is None:
+            self._error("Check at least one NOVA EIS dataset first.")
+            return
+        entries = [(self.current_file, frame) for frame in datasets]
+        self._busy_operation = "checked NOVA analysis"
+        self.nova_analysis_progress.setValue(0)
+        self._update_action_states()
+        self.worker = BatchWorker(
+            [],
+            self.model_combo.currentData(),
+            self.nova_auto_fit.isChecked(),
+            self._settings(),
+            self,
+            dataset_entries=entries,
+        )
+        self.worker.progress.connect(self._nova_checked_progress)
+        self.worker.completed.connect(self._nova_checked_done)
+        self.worker.failed.connect(self._nova_checked_failed)
+        self.worker.start()
+
+    def _nova_checked_progress(self, percent: int, name: str):
+        self.nova_analysis_progress.setValue(max(0, min(100, int(percent))))
+        self.statusBar().showMessage(f"NOVA checked analysis: {name}")
+
+    def _nova_checked_done(self, data: pd.DataFrame):
+        count = len(data)
+        self.nova_analysis_progress.setValue(100)
+        self._batch_done(data)
+        self.log.appendPlainText(
+            f"Checked NOVA analysis complete: {count} selected dataset(s)."
+        )
+        self.statusBar().showMessage(
+            f"Analyzed {count} checked NOVA dataset(s)"
+        )
+
+    def _nova_checked_failed(self, text: str):
+        self._busy_operation = None
+        self.nova_analysis_progress.setValue(0)
+        self._update_action_states()
+        self._error(text)
 
     def _populate_data(self):
         columns = [
@@ -1819,7 +2050,8 @@ class MainWindow(QMainWindow):
             self,
             "Add EIS files measured at different DC potentials",
             "",
-            "EIS data (*.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;"
+            "EIS data (*.nox *.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;"
+            "Metrohm NOVA (*.nox);;"
             "ASCII text (*.txt *.tsv *.csv *.dat *.asc *.dta);;"
             "Excel (*.xlsx *.xls);;All files (*)",
         )
@@ -2328,7 +2560,7 @@ class MainWindow(QMainWindow):
     def run_batch(self):
         folder_text=self.batch_folder.text().strip(); folder=Path(folder_text) if folder_text else None
         if folder is None or not folder.is_dir(): self._error("Choose a valid batch folder."); return
-        supported={".csv", ".txt", ".tsv", ".dat", ".asc", ".dta", ".xlsx", ".xls"}
+        supported={".nox", ".csv", ".txt", ".tsv", ".dat", ".asc", ".dta", ".xlsx", ".xls"}
         files=sorted(
             [path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in supported],
             key=lambda path:path.name.lower(),
@@ -2759,6 +2991,16 @@ def run():
         except Exception:
             pass
 
+    startup_file = next(
+        (
+            Path(argument)
+            for argument in sys.argv[1:]
+            if not argument.startswith("-")
+            and Path(argument).is_file()
+            and MainWindow._is_supported_eis_path(Path(argument))
+        ),
+        None,
+    )
     app = QApplication(sys.argv)
     app.setApplicationName("EIS Gold Studio")
     app.setApplicationDisplayName("EIS Gold Studio")
@@ -2778,4 +3020,6 @@ def run():
     app.setStyleSheet(get_stylesheet(theme_name))
     win = MainWindow(theme_name=theme_name, motion_enabled=motion_enabled)
     win.show()
+    if startup_file is not None:
+        QTimer.singleShot(0, lambda: win._load_data_file(startup_file))
     sys.exit(app.exec())

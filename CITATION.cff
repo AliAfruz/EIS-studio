@@ -15,10 +15,9 @@ authors:
     affiliation: "University of Mohaghegh Ardabili"
   - family-names: "Kaffash Jamshid"
     given-names: "Maryam"
-version: 1.13.2
-date-released: 2026-10-05
-commit: "36b3237fcfd6a36b011249294d649b3a493035ce"
-doi: 10.5281/zenodo.23154102
+version: 1.14.0
+date-released: 2026-12-10
+url: "https://github.com/AliAfruz/EIS-studio/releases/tag/v1.14.0"
 identifiers:
   - type: doi
     value: 10.5281/zenodo.23154101

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .io_utils import read_eis
+from .io_utils import read_eis_datasets
 from .models import custom_tree_params, evaluate_custom_tree
 from .mott_schottky import potential_from_filename
 from .theme import get_palette
@@ -340,28 +340,30 @@ class DCSeriesGlobalDialog(QDialog):
     def _add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add DC-bias EIS files", "",
-            "EIS data (*.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;All files (*)",
+            "EIS data (*.nox *.csv *.txt *.tsv *.dat *.asc *.dta *.xlsx *.xls);;Metrohm NOVA (*.nox);;All files (*)",
         )
         for path in paths:
             try:
-                data = read_eis(path)
-                frequency = data["frequency_Hz"].to_numpy(float)
-                impedance = data["Zreal_ohm"].to_numpy(float) + 1j * data["Zimag_ohm"].to_numpy(float)
-                potential_values = (
-                    data["potential_V"].dropna().to_numpy(float)
-                    if "potential_V" in data.columns else np.array([])
-                )
-                potential = (
-                    float(np.median(potential_values)) if len(potential_values)
-                    and float(np.ptp(potential_values)) <= .005
-                    else potential_from_filename(path)
-                )
-                self.studies.append({
-                    "potential": float(potential) if potential is not None else np.nan,
-                    "frequency": frequency,
-                    "impedance": impedance,
-                    "source": str(path),
-                })
+                for data in read_eis_datasets(path):
+                    frequency = data["frequency_Hz"].to_numpy(float)
+                    impedance = data["Zreal_ohm"].to_numpy(float) + 1j * data["Zimag_ohm"].to_numpy(float)
+                    potential_values = (
+                        data["potential_V"].dropna().to_numpy(float)
+                        if "potential_V" in data.columns else np.array([])
+                    )
+                    potential = (
+                        float(np.median(potential_values)) if len(potential_values)
+                        and float(np.ptp(potential_values)) <= .005
+                        else potential_from_filename(path)
+                    )
+                    dataset = data.attrs.get("nova_dataset")
+                    source = f"{path} [{dataset}]" if dataset else str(path)
+                    self.studies.append({
+                        "potential": float(potential) if potential is not None else np.nan,
+                        "frequency": frequency,
+                        "impedance": impedance,
+                        "source": source,
+                    })
             except Exception as exc:
                 QMessageBox.warning(self, "DC-series import", f"{path}\n{exc}")
         self._refresh_studies()
