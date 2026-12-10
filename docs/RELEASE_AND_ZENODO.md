@@ -43,9 +43,11 @@ git push origin main
 
 Protect the `main` branch and require the test workflow if appropriate.
 
-Dispatch `tests-and-package` against the release commit on `main`. Download the
-Windows and Linux installer artifacts from that run once all jobs pass, then
-attach both files to a draft GitHub release. The workflow does not publish on its own.
+Dispatch `tests-and-package` against the release commit on `main`. Once all jobs
+pass, create a draft GitHub release targeting that exact commit SHA. Dispatch
+`stage-release-installers` with the draft tag and the successful build run ID
+to attach the Windows and Linux installers and their SHA-256 checksums. Inspect
+the draft, then publish it; neither workflow publishes automatically.
 
 ## 4. Connect Zenodo
 

@@ -1,0 +1,47 @@
+name: stage-release-installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      build_run:
+        description: Successful tests-and-package run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: stage-release-${{ inputs.tag }}
+
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      BUILD_RUN: ${{ inputs.build_run }}
+    steps:
+      - name: Verify the build matches the draft release
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          build=$(gh run view "$BUILD_RUN" -R "$GITHUB_REPOSITORY" --json workflowName,headBranch,headSha,conclusion,event)
+          commit=$(jq -er 'select(.workflowName == "tests-and-package" and .headBranch == "main" and .conclusion == "success" and .event == "workflow_dispatch") | .headSha' <<< "$build")
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish \
+            | jq -e --arg commit "$commit" '.isDraft and .targetCommitish == $commit'
+      - name: Attach both installers and their checksums
+        run: |
+          asset_dir="$RUNNER_TEMP/release-assets"
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" \
+            -n eis-gold-studio-linux-amd64 -n eis-gold-studio-windows-x64 --dir "$asset_dir"
+          windows="EIS-Gold-Studio-Setup-$RELEASE_TAG-Windows-x64.exe"
+          linux="eis-gold-studio_${RELEASE_TAG#v}_amd64.deb"
+          cd "$asset_dir"
+          mv "eis-gold-studio-windows-x64/$windows" "eis-gold-studio-linux-amd64/$linux" .
+          sha256sum "$windows" "$linux" > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" "$windows" "$linux" SHA256SUMS.txt
