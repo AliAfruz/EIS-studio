@@ -11,6 +11,7 @@ from eis_studio.nova_import import (
     decode_nova_document,
     nova_dataset_label,
     nova_eis_frames_from_document,
+    read_nova_eis_datasets,
 )
 
 
@@ -65,7 +66,11 @@ def _document():
     }
 
 
-def test_pytro_document_maps_all_eis_datasets_and_signs():
+def test_pytro_document_maps_all_eis_datasets_and_signs(monkeypatch):
+    def unexpected_reader_lookup():
+        pytest.fail("Converting decoded data should not require an installed reader.")
+
+    monkeypatch.setattr("eis_studio.nova_import.pytro_nova_reader_path", unexpected_reader_lookup)
     frames = nova_eis_frames_from_document(_document(), Path("study.nox"))
 
     assert [frame.attrs["nova_dataset"] for frame in frames] == ["EIS 1", "EIS 2"]
@@ -121,7 +126,8 @@ def test_frozen_decoder_reads_utf8_result_file(tmp_path, monkeypatch):
 
     source = tmp_path / "échantillon NOVA.nox"
     source.touch()
-    document = {"metadata": {"file": source.name}, "datasets": []}
+    document = _document()
+    document["metadata"]["file"] = source.name
 
     def run_decoder(command, **kwargs):
         assert command[:3] == [sys.executable, "--decode-nova", str(source)]
@@ -132,3 +138,6 @@ def test_frozen_decoder_reads_utf8_result_file(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr("eis_studio.nova_import.subprocess.run", run_decoder)
     assert decode_nova_document(source) == document
+    frames = read_nova_eis_datasets(source)
+    assert len(frames) == 2
+    assert frames[0].attrs["import_format"]["decoder_path"] == "Bundled Pytro-NOVA 3.9.5"

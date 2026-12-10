@@ -200,7 +200,6 @@ def _eis_frame(dataset: dict, document: dict, source_path: Path) -> pd.DataFrame
         "import_format": {
             "file_format": "Metrohm Autolab NOVA (.nox) via Pytro-NOVA",
             "decoder": "Pytro-NOVA",
-            "decoder_path": str(pytro_nova_reader_path()),
             "dataset": name,
         },
         "nova_dataset": name,
@@ -238,7 +237,14 @@ def nova_eis_frames_from_document(
 def read_nova_eis_datasets(path: str | Path) -> list[pd.DataFrame]:
     """Decode a NOVA file and return all of its EIS datasets."""
     path = Path(path)
-    return nova_eis_frames_from_document(decode_nova_document(path), path)
+    frames = nova_eis_frames_from_document(decode_nova_document(path), path)
+    if getattr(sys, "frozen", False):
+        location = "Bundled Pytro-NOVA 3.9.5"
+    else:
+        location = str(pytro_nova_reader_path())
+    for frame in frames:
+        frame.attrs["import_format"]["decoder_path"] = location
+    return frames
 
 
 def nova_dataset_label(frame: pd.DataFrame) -> str:
